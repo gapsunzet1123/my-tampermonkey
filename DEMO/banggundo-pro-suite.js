@@ -2,8 +2,8 @@
 // @name         BangGunDo Pro Navigator & Productivity Suite (with 5-Min Auto-Clear File Upload)
 // @namespace    banggundo-pro-suite
 // @version      3.3
-// @updateURL    ‪Y:\==GAP==\Master\worklist.user.js
-// @downloadURL  ‪Y:\==GAP==\Master\worklist.user.js
+// @updateURL    https://raw.githubusercontent.com/gapsunzet1123/my-tampermonkey/refs/heads/main/DEMO/banggundo-pro-suite.js
+// @downloadURL  ‪https://raw.githubusercontent.com/gapsunzet1123/my-tampermonkey/refs/heads/main/DEMO/banggundo-pro-suite.js
 // @description  ค้นหาหัวข้อทั้งหมด (8,800+), หัวข้อเข้าบ่อย, ปักหมุดโปรด, วันเวลาอัปเดตล่าสุด, เซฟประวัติย้อนหลัง, คัดลอกในคลิกเดียว, โหมดเต็มจอ, อัปโหลดไฟล์ไม่จำกัดขนาด พร้อมระบบลบไฟล์อัตโนมัติใน 5 นาที และปุ่มกากบาท [✕] ลบไฟล์ทันที
 // @author       Antigravity
 // @match        https://serene-shaw-aebabd.netlify.app/*
