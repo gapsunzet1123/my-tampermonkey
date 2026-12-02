@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         UGU-AT Attendance Excel Importer & Exporter (Cloverpro & Techsoft)
 // @namespace    https://ugu-at-uatesb.pages.dev/
-// @version      1.1.0
-// @description  Import & Export Excel (.xlsx/.xls/.csv) attendance files (Cloverpro & Techsoft) for UGU-AT Attendance — works for all users regardless of native export permission.
+// @version      1.2.0
+// @description  Import & Export styled Excel (.xlsx/.xls/.csv) attendance files (Cloverpro & Techsoft) for UGU-AT Attendance — works for all users regardless of native export permission.
 // @author       Antigravity
 // @match        https://ugu-at-uatesb.pages.dev/*
 // @require      https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js
+// @require      https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js
 // @grant        none
 // @run-at       document-idle
 // ==/UserScript==
@@ -1483,13 +1484,12 @@
       const code = cleanStr(rec.employeeCode);
       const days = Array.isArray(rec.days) ? rec.days : [];
       for (const day of days) {
-        if (!day.workLocation) continue;
         aoa.push([
           formatDateDMY(day.date),
           code,
-          String(day.workLocation).toUpperCase(),
+          day.workLocation ? String(day.workLocation).toUpperCase() : '',
           cleanStr(day.remark),
-          'UGU-AT Attendance · client export',
+          'UGU-AT Attendance · controlled workLocation',
         ]);
       }
     }
@@ -1499,7 +1499,7 @@
       { wch: 16 },
       { wch: 15 },
       { wch: 32 },
-      { wch: 34 },
+      { wch: 38 },
     ];
     return ws;
   }
@@ -1848,6 +1848,731 @@
     }, 1000);
   }
 
+  // =========================================================================
+  // 3.6 Styled ExcelJS Builders (Matches System Template Layout & Styling)
+  // =========================================================================
+
+  function getExcelJS() {
+    if (typeof ExcelJS !== 'undefined') return ExcelJS;
+    if (typeof window !== 'undefined' && window.ExcelJS) return window.ExcelJS;
+    return null;
+  }
+
+  function makeUtcDateObj(dateStr) {
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+    const [y, m, d] = dateStr.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d));
+  }
+
+  const EX_FONT_BASE = { name: 'Tahoma', size: 10, color: { argb: 'FF1E293B' } };
+  const EX_FONT_BOLD = { name: 'Tahoma', size: 10, bold: true, color: { argb: 'FF1E293B' } };
+  const EX_FONT_HEADER = { name: 'Tahoma', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+  const EX_FONT_SUBHDR = { name: 'Tahoma', size: 9, bold: true, color: { argb: 'FF1F4E78' } };
+  const EX_FONT_LINK = { name: 'Tahoma', size: 10, bold: true, underline: true, color: { argb: 'FF1D4ED8' } };
+  const EX_FONT_RED = { name: 'Tahoma', size: 10, color: { argb: 'FFC00000' } };
+
+  const EX_BORDER_THIN = {
+    top: { style: 'thin', color: { argb: 'FFBFBFBF' } },
+    bottom: { style: 'thin', color: { argb: 'FFBFBFBF' } },
+    left: { style: 'thin', color: { argb: 'FFBFBFBF' } },
+    right: { style: 'thin', color: { argb: 'FFBFBFBF' } },
+  };
+  const EX_BORDER_TOTAL = {
+    top: { style: 'thin', color: { argb: 'FF1F4E78' } },
+    bottom: { style: 'double', color: { argb: 'FF1F4E78' } },
+    left: { style: 'thin', color: { argb: 'FFBFBFBF' } },
+    right: { style: 'thin', color: { argb: 'FFBFBFBF' } },
+  };
+
+  const EX_FILL_NAVY = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4E78' } };
+  const EX_FILL_EST_OT = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2F5597' } };
+  const EX_FILL_ACT_OT = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF375623' } };
+  const EX_FILL_LEAVE_HDR = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF7F6000' } };
+  const EX_FILL_SUBHDR = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
+  const EX_FILL_WEEKEND = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEDEDED' } };
+  const EX_FILL_LEAVE_ROW = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } };
+  const EX_FILL_TOTAL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
+  const EX_FILL_META = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+
+  function styleRange(ws, r1, c1, r2, c2, style) {
+    for (let r = r1; r <= r2; r++) {
+      const row = ws.getRow(r);
+      for (let c = c1; c <= c2; c++) {
+        const cell = row.getCell(c);
+        if (style.font) cell.font = style.font;
+        if (style.fill) cell.fill = style.fill;
+        if (style.border) cell.border = style.border;
+        if (style.alignment) cell.alignment = style.alignment;
+        if (style.numFmt) cell.numFmt = style.numFmt;
+      }
+    }
+  }
+
+  function addExcelJSWorkLocationSheet(wb, records) {
+    const ws = wb.addWorksheet('Work Location', {
+      views: [{ state: 'frozen', ySplit: 1 }],
+    });
+
+    ws.columns = [
+      { key: 'date', width: 14 },
+      { key: 'code', width: 16 },
+      { key: 'loc', width: 16 },
+      { key: 'remark', width: 34 },
+      { key: 'source', width: 42 },
+    ];
+
+    const hdr = ws.getRow(1);
+    hdr.values = ['Date', 'Employee Code', 'Work Location', 'Remark', 'Source'];
+    hdr.height = 24;
+    styleRange(ws, 1, 1, 1, 5, {
+      font: EX_FONT_HEADER,
+      fill: EX_FILL_NAVY,
+      border: EX_BORDER_THIN,
+      alignment: { horizontal: 'center', vertical: 'middle' },
+    });
+
+    let rIdx = 2;
+    for (const rec of records) {
+      const code = cleanStr(rec.employeeCode);
+      const days = Array.isArray(rec.days) ? rec.days : [];
+      for (const day of days) {
+        const row = ws.getRow(rIdx);
+        row.values = [
+          formatDateDMY(day.date),
+          code,
+          day.workLocation ? String(day.workLocation).toUpperCase() : '',
+          cleanStr(day.remark),
+          'UGU-AT Attendance · controlled workLocation',
+        ];
+        row.height = 19;
+        const weekend = isWeekendDate(day.date);
+        styleRange(ws, rIdx, 1, rIdx, 5, {
+          font: EX_FONT_BASE,
+          fill: weekend ? EX_FILL_WEEKEND : undefined,
+          border: EX_BORDER_THIN,
+          alignment: { vertical: 'middle' },
+        });
+        row.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+        row.getCell(2).alignment = { horizontal: 'center', vertical: 'middle' };
+        row.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
+        rIdx++;
+      }
+    }
+
+    return ws;
+  }
+
+  function buildCloverproExcelJSWorkbook(ExcelJSLib, records, month, options) {
+    const wb = new ExcelJSLib.Workbook();
+    wb.creator = 'UGU-AT Attendance Exporter';
+    wb.created = new Date();
+    wb.calcProperties.fullCalcOnLoad = true;
+
+    const usedNames = new Set(['summary by cloverpro', 'work location']);
+
+    // 1. Summary by CloverPro
+    const sumWs = wb.addWorksheet('Summary by CloverPro', {
+      views: [{ state: 'frozen', ySplit: 3 }],
+    });
+
+    const sumWidths = [
+      6, 12, 24, 12, 12,
+      8, 8, 8, 10,
+      14, 14, 15, 13,
+      13, 13, 13, 13, 13, 12, 13,
+      13, 14, 12, 12, 24, 18,
+    ];
+    sumWs.columns = sumWidths.map((w) => ({ width: w }));
+
+    // Row 1: Title
+    sumWs.getCell('A1').value = `Summary by CloverPro — ${formatThaiMonthBE(month)}`;
+    sumWs.mergeCells('A1:Z1');
+    sumWs.getRow(1).height = 24;
+    sumWs.getCell('A1').font = { name: 'Tahoma', size: 12, bold: true, color: { argb: 'FF1F4E78' } };
+    sumWs.getCell('A1').alignment = { horizontal: 'left', vertical: 'middle' };
+
+    // Row 2 & 3: Headers matching system Cloverpro template
+    const sumRow2 = sumWs.getRow(2);
+    sumRow2.values = [
+      'No.', 'Team', 'Name', 'WorkDays\n(Month)', 'WorkHours',
+      'OT', '', '', 'OT \n(HRs)',
+      'Late (Times)\n09:00-09:15', 'Late (Times)\n09:15-09:30', 'Late (Times)\n09:30-09:45\nor more', 'ForgotScan\n(Times)',
+      'Total Leave\n(Days)', 'Total Leave\n(Hours)',
+      'Leave on Plan', 'Leave unplan', 'Annual Leave', 'Sick Leave', 'Personal Leave',
+      'Total WorkDay', 'Total Working Hour', 'Result Hour', 'Result Day', 'Name', 'Note',
+    ];
+    sumRow2.height = 36;
+
+    const sumRow3 = sumWs.getRow(3);
+    sumRow3.values = [
+      '', '', '', '', '',
+      '1.5', '1', '3', '',
+      '', '', '', '',
+      '', '',
+      'Holiday Leave', 'Holiday Leave', 'Errand Leave', 'Sick Leave', 'Errand Leave',
+      '', '', '', '', '', 'Forget Check in - out',
+    ];
+    sumRow3.height = 22;
+
+    // Merge vertical headers in Summary (rows 2-3) except F:H (OT sub-rates), P:T (leave subtitles), Z
+    const verticalMergeCols = ['A', 'B', 'C', 'D', 'E', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'U', 'V', 'W', 'X', 'Y'];
+    for (const col of verticalMergeCols) {
+      sumWs.mergeCells(`${col}2:${col}3`);
+    }
+    sumWs.mergeCells('F2:H2');
+
+    styleRange(sumWs, 2, 1, 2, 26, {
+      font: EX_FONT_HEADER,
+      fill: EX_FILL_NAVY,
+      border: EX_BORDER_THIN,
+      alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+    });
+    styleRange(sumWs, 3, 1, 3, 26, {
+      font: EX_FONT_SUBHDR,
+      fill: EX_FILL_SUBHDR,
+      border: EX_BORDER_THIN,
+      alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+    });
+    // Keep vertically merged headers styled with Navy
+    for (const col of verticalMergeCols) {
+      const cell = sumWs.getCell(`${col}2`);
+      cell.font = EX_FONT_HEADER;
+      cell.fill = EX_FILL_NAVY;
+    }
+
+    // 2. Per-employee sheets + populate Summary rows
+    records.forEach((rec, idx) => {
+      const sheetName = sanitizeSheetName(rec.sheetName || rec.fullName || rec.employeeCode || `Emp_${idx + 1}`, usedNames);
+      const escapedSheet = sheetName.replace(/'/g, "''");
+      const metrics = computeRecordExportMetrics(rec);
+      const r = 4 + idx;
+      const fullName = cleanStr(rec.fullName || rec.employeeCode);
+      const late1 = parseNumber(rec.late1) || 0;
+      const late2 = parseNumber(rec.late2) || 0;
+      const late3 = parseNumber(rec.late3) || 0;
+      const forgotScan = parseNumber(rec.forgotScan) || 0;
+      const expectedHrs = metrics.workDays * 8;
+      const hrRatio = expectedHrs > 0 ? metrics.totalWorkHours / expectedHrs : 0;
+      const dayRatio = metrics.workDays > 0 ? 1 : 0;
+
+      const sRow = sumWs.getRow(r);
+      sRow.height = 22;
+      sRow.getCell(1).value = idx + 1;
+      sRow.getCell(2).value = cleanStr(rec.organizationTeam || rec.team || '');
+      sRow.getCell(3).value = { text: fullName, hyperlink: `#'${escapedSheet}'!A1` };
+      sRow.getCell(4).value = metrics.workDays;
+      sRow.getCell(5).value = { formula: `'${escapedSheet}'!I37`, result: metrics.totalWorkHours };
+      sRow.getCell(6).value = metrics.ot15;
+      sRow.getCell(7).value = metrics.ot1;
+      sRow.getCell(8).value = metrics.ot3;
+      sRow.getCell(9).value = { formula: `SUM(F${r}:H${r})`, result: metrics.otTotal };
+      sRow.getCell(10).value = late1;
+      sRow.getCell(11).value = late2;
+      sRow.getCell(12).value = late3;
+      sRow.getCell(13).value = forgotScan;
+      sRow.getCell(14).value = { formula: `SUM(R${r}:T${r})`, result: metrics.totalLeaveDays };
+      sRow.getCell(15).value = { formula: `N${r}*8`, result: metrics.totalLeaveHours };
+      sRow.getCell(16).value = { formula: `'${escapedSheet}'!U37`, result: metrics.onPlanDays };
+      sRow.getCell(17).value = { formula: `'${escapedSheet}'!V37`, result: metrics.unplanDays };
+      sRow.getCell(18).value = { formula: `P${r}+Q${r}`, result: metrics.annualLeaveDays };
+      sRow.getCell(19).value = { formula: `'${escapedSheet}'!W37`, result: metrics.sickDays };
+      sRow.getCell(20).value = { formula: `'${escapedSheet}'!X37`, result: metrics.personalDays };
+      sRow.getCell(21).value = { formula: `D${r}`, result: metrics.workDays };
+      sRow.getCell(22).value = { formula: `U${r}*8`, result: expectedHrs };
+      sRow.getCell(23).value = { formula: `IF(V${r}>0,E${r}/V${r},0)`, result: hrRatio };
+      sRow.getCell(24).value = { formula: `IF(U${r}>0,D${r}/U${r},0)`, result: dayRatio };
+      sRow.getCell(25).value = fullName;
+      sRow.getCell(26).value = '';
+
+      styleRange(sumWs, r, 1, r, 26, {
+        font: EX_FONT_BASE,
+        border: EX_BORDER_THIN,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      });
+      sRow.getCell(3).font = EX_FONT_LINK;
+      sRow.getCell(3).alignment = { horizontal: 'left', vertical: 'middle' };
+      sRow.getCell(25).alignment = { horizontal: 'left', vertical: 'middle' };
+      sRow.getCell(5).numFmt = '0.##';
+      sRow.getCell(9).numFmt = '0.##';
+      sRow.getCell(23).numFmt = '0.00%';
+      sRow.getCell(24).numFmt = '0.00%';
+
+      // Build employee detail worksheet
+      const ws = wb.addWorksheet(sheetName, {
+        views: [{ state: 'frozen', ySplit: 5 }],
+      });
+
+      const empWidths = [
+        10, 12, 6, 8, 8,
+        24, 16, 16, 8, 20, 26,
+        9, 9, 14, 12,
+        9, 9, 14, 12, 10,
+        9, 9, 9, 9,
+      ];
+      ws.columns = empWidths.map((w) => ({ width: w }));
+
+      // Row 1: BACK TO link + Month
+      ws.getRow(1).height = 22;
+      ws.getCell('A1').value = { text: 'BACK TO ', hyperlink: `#'Summary by CloverPro'!A1` };
+      ws.getCell('A1').font = EX_FONT_LINK;
+      ws.getCell('C1').value = formatThaiMonthBE(month);
+      ws.getCell('C1').font = EX_FONT_BOLD;
+
+      // Row 2: SwipeCard & Full Name
+      ws.getRow(2).height = 22;
+      ws.getCell('A2').value = 'SwipeCard';
+      ws.getCell('B2').value = cleanStr(rec.swipeCard);
+      ws.getCell('C2').value = fullName;
+      styleRange(ws, 2, 1, 2, 5, {
+        font: EX_FONT_BOLD,
+        fill: EX_FILL_META,
+        border: EX_BORDER_THIN,
+        alignment: { vertical: 'middle' },
+      });
+      ws.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
+
+      // Row 3: Leave category headers in U3:X3
+      ws.getRow(3).height = 20;
+      ws.getCell('U3').value = 'On plan';
+      ws.getCell('V3').value = 'Unplan';
+      ws.getCell('W3').value = 'Sick';
+      ws.getCell('X3').value = 'Personal';
+      styleRange(ws, 3, 21, 3, 24, {
+        font: EX_FONT_HEADER,
+        fill: EX_FILL_LEAVE_HDR,
+        border: EX_BORDER_THIN,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      });
+
+      // Row 4 & 5: Merged headers matching Cloverpro system template
+      ws.getRow(4).height = 22;
+      ws.getRow(5).height = 22;
+
+      ws.getCell('A4').value = 'Work Day';
+      ws.getCell('B4').value = 'Date';
+      ws.getCell('C4').value = 'Day';
+      ws.getCell('D4').value = 'In';
+      ws.getCell('E4').value = 'Out';
+      ws.getCell('F4').value = 'Leave / Remark';
+      ws.getCell('I4').value = 'Hour';
+      ws.getCell('J4').value = 'Work Detail';
+      ws.getCell('L4').value = 'Time Estimate OT';
+      ws.getCell('P4').value = 'Actual OT';
+      ws.getCell('T4').value = 'Working\nhour';
+
+      ws.getCell('F5').value = 'Remark';
+      ws.getCell('G5').value = 'Type';
+      ws.getCell('H5').value = 'Time';
+      ws.getCell('J5').value = 'Project Name';
+      ws.getCell('K5').value = 'Activity';
+      ws.getCell('L5').value = 'From';
+      ws.getCell('M5').value = 'To';
+      ws.getCell('N5').value = 'Verify by';
+      ws.getCell('O5').value = 'Verify Date';
+      ws.getCell('P5').value = 'From';
+      ws.getCell('Q5').value = 'To';
+      ws.getCell('R5').value = 'Approve by';
+      ws.getCell('S5').value = 'Approve Date';
+      ws.getCell('U4').value = 'On plan';
+      ws.getCell('V4').value = 'Unplan';
+      ws.getCell('W4').value = 'Sick';
+      ws.getCell('X4').value = 'Personal';
+
+      ['A', 'B', 'C', 'D', 'E', 'I', 'T', 'U', 'V', 'W', 'X'].forEach((col) => {
+        ws.mergeCells(`${col}4:${col}5`);
+      });
+      ws.mergeCells('F4:H4');
+      ws.mergeCells('J4:K4');
+      ws.mergeCells('L4:O4');
+      ws.mergeCells('P4:S4');
+
+      styleRange(ws, 4, 1, 4, 24, {
+        font: EX_FONT_HEADER,
+        fill: EX_FILL_NAVY,
+        border: EX_BORDER_THIN,
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      });
+      styleRange(ws, 5, 1, 5, 24, {
+        font: EX_FONT_SUBHDR,
+        fill: EX_FILL_SUBHDR,
+        border: EX_BORDER_THIN,
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      });
+      // Re-apply main header colors on merged group cells
+      ['A4', 'B4', 'C4', 'D4', 'E4', 'I4', 'T4'].forEach((addr) => {
+        ws.getCell(addr).font = EX_FONT_HEADER;
+        ws.getCell(addr).fill = EX_FILL_NAVY;
+      });
+      ws.getCell('L4').fill = EX_FILL_EST_OT;
+      ws.getCell('P4').fill = EX_FILL_ACT_OT;
+      ['U4', 'V4', 'W4', 'X4'].forEach((addr) => {
+        ws.getCell(addr).font = EX_FONT_HEADER;
+        ws.getCell(addr).fill = EX_FILL_LEAVE_HDR;
+      });
+
+      // Rows 6..36: Daily rows
+      const days = Array.isArray(rec.days) ? rec.days : [];
+      let wdCounter = 0;
+
+      for (let i = 0; i < 31; i++) {
+        const rowNum = 6 + i;
+        const row = ws.getRow(rowNum);
+        row.height = 20;
+
+        if (i >= days.length) {
+          styleRange(ws, rowNum, 1, rowNum, 24, {
+            font: EX_FONT_BASE,
+            border: EX_BORDER_THIN,
+            alignment: { horizontal: 'center', vertical: 'middle' },
+          });
+          row.getCell(21).value = 0;
+          row.getCell(22).value = 0;
+          row.getCell(23).value = 0;
+          row.getCell(24).value = 0;
+          continue;
+        }
+
+        const d = days[i];
+        const ot = d.ot || {};
+        const dow = DOW_TITLE[getDayOfWeekIndex(d.date)];
+        const weekend = isWeekendDate(d.date);
+        const wdVal = d.workDay ? ++wdCounter : '';
+
+        let remark = cleanStr(d.remark);
+        if (ot.nextDay && !/OT\s*ข้ามวัน/i.test(remark)) {
+          remark = remark ? `${remark}\nOT ข้ามวัน` : 'OT ข้ามวัน';
+        }
+
+        const lt = normalizeLeaveType(d.leaveType);
+        const lh = parseNumber(d.leaveHours);
+        const lTime = cleanStr(d.leaveTime);
+        let leaveTimeDisplay = '';
+        if (lh !== null && lh > 0) {
+          leaveTimeDisplay = `${formatHours(lh)} ชม.${lTime ? ` · ${lTime}` : ''}`;
+        } else if (lTime) {
+          leaveTimeDisplay = lTime;
+        }
+
+        const wh = parseNumber(d.hours);
+        const oh = parseNumber(ot.hours);
+        const leaveFrac = lh !== null && lh > 0 ? round6(lh / 8) : (lt ? 1 : 0);
+
+        row.getCell(1).value = wdVal;
+        const dtObj = makeUtcDateObj(d.date);
+        row.getCell(2).value = dtObj || d.date;
+        row.getCell(3).value = dow;
+        row.getCell(4).value = timeToExcelFraction(d.from);
+        row.getCell(5).value = timeToExcelFraction(d.to);
+        row.getCell(6).value = remark;
+        row.getCell(7).value = lt;
+        row.getCell(8).value = leaveTimeDisplay;
+        row.getCell(9).value = wh !== null && wh > 0 ? round6(wh) : null;
+        row.getCell(10).value = cleanStr(d.project);
+        row.getCell(11).value = cleanStr(d.activity);
+        row.getCell(12).value = timeToExcelFraction(ot.estimateFrom);
+        row.getCell(13).value = timeToExcelFraction(ot.estimateTo);
+        row.getCell(14).value = cleanStr(ot.verifyBy);
+        row.getCell(15).value = makeUtcDateObj(ot.verifyDate) || cleanStr(ot.verifyDate) || null;
+        row.getCell(16).value = timeToExcelFraction(ot.actualFrom);
+        row.getCell(17).value = timeToExcelFraction(ot.actualTo);
+        row.getCell(18).value = cleanStr(ot.approveBy);
+        row.getCell(19).value = makeUtcDateObj(ot.approveDate) || cleanStr(ot.approveDate) || null;
+        row.getCell(20).value = oh !== null && oh > 0 ? round6(oh) : null;
+        row.getCell(21).value = lt === 'On plan Leave' ? leaveFrac : 0;
+        row.getCell(22).value = lt === 'Unplan Leave' ? leaveFrac : 0;
+        row.getCell(23).value = lt === 'Sick Leave' ? leaveFrac : 0;
+        row.getCell(24).value = lt === 'Persional Leave' ? leaveFrac : 0;
+
+        const rowFill = lt ? EX_FILL_LEAVE_ROW : (weekend ? EX_FILL_WEEKEND : undefined);
+        styleRange(ws, rowNum, 1, rowNum, 24, {
+          font: EX_FONT_BASE,
+          fill: rowFill,
+          border: EX_BORDER_THIN,
+          alignment: { horizontal: 'center', vertical: 'middle' },
+        });
+
+        row.getCell(2).numFmt = 'dd/mm/yyyy';
+        [4, 5, 12, 13, 16, 17].forEach((c) => { row.getCell(c).numFmt = 'hh:mm'; });
+        [15, 19].forEach((c) => { row.getCell(c).numFmt = 'dd/mm/yyyy'; });
+        [6, 10, 11].forEach((c) => {
+          row.getCell(c).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+        });
+      }
+
+      // Row 37: Total Hour.
+      const totRow = ws.getRow(37);
+      totRow.height = 24;
+      totRow.getCell(1).value = 'Total  Hour.';
+      totRow.getCell(9).value = { formula: 'SUM(I6:I36)', result: metrics.totalWorkHours };
+      totRow.getCell(20).value = { formula: 'SUM(T6:T36)', result: metrics.otTotal };
+      totRow.getCell(21).value = { formula: 'SUM(U6:U36)', result: metrics.onPlanDays };
+      totRow.getCell(22).value = { formula: 'SUM(V6:V36)', result: metrics.unplanDays };
+      totRow.getCell(23).value = { formula: 'SUM(W6:W36)', result: metrics.sickDays };
+      totRow.getCell(24).value = { formula: 'SUM(X6:X36)', result: metrics.personalDays };
+      styleRange(ws, 37, 1, 37, 24, {
+        font: EX_FONT_BOLD,
+        fill: EX_FILL_TOTAL,
+        border: EX_BORDER_TOTAL,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      });
+      totRow.getCell(1).alignment = { horizontal: 'left', vertical: 'middle' };
+      totRow.getCell(9).numFmt = '0.00';
+      totRow.getCell(20).numFmt = '0.00';
+
+      // Row 39: คิดฐาน10 (matches system template footer)
+      ws.getRow(39).height = 20;
+      ws.getCell('I39').value = 'คิดฐาน10';
+      ws.getCell('I39').font = EX_FONT_BOLD;
+      ws.getCell('J39').value = 0;
+      ws.getCell('J39').font = EX_FONT_BASE;
+    });
+
+    // 3. Work Location sheet (all days)
+    if (options && options.includeWorkLocation !== false) {
+      addExcelJSWorkLocationSheet(wb, records);
+    }
+
+    return wb;
+  }
+
+  function buildTechsoftExcelJSWorkbook(ExcelJSLib, record, month, options) {
+    const wb = new ExcelJSLib.Workbook();
+    wb.creator = 'UGU-AT Attendance Exporter';
+    wb.created = new Date();
+    wb.calcProperties.fullCalcOnLoad = true;
+
+    const days = Array.isArray(record.days) ? record.days : [];
+    const metrics = computeRecordExportMetrics(record);
+    const shortMon = formatShortMonthYY(month);
+    const thaiMon = formatThaiMonthBE(month);
+    const fullName = cleanStr(record.fullName || record.employeeCode);
+    const position = cleanStr(record.position);
+    const empCode = cleanStr(record.employeeCode);
+    const usedNames = new Set(['work location']);
+
+    // 1. Time Sheet
+    const tsWs = wb.addWorksheet(sanitizeSheetName(`Time Sheet ${shortMon}`, usedNames), {
+      views: [{ state: 'frozen', ySplit: 9 }],
+    });
+    tsWs.columns = [
+      { width: 13 }, { width: 7 }, { width: 9 }, { width: 9 },
+      { width: 22 }, { width: 32 }, { width: 9 }, { width: 32 },
+    ];
+
+    tsWs.mergeCells('A1:H1');
+    tsWs.getCell('A1').value = 'TIME SHEET';
+    tsWs.getRow(1).height = 28;
+    tsWs.getCell('A1').font = { name: 'Tahoma', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
+    tsWs.getCell('A1').fill = EX_FILL_NAVY;
+    tsWs.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+
+    const metaRows = [
+      [3, 'Month', thaiMon],
+      [4, 'Name', fullName],
+      [5, 'Position', position],
+      [6, 'Employee Code', empCode],
+    ];
+    for (const [rNum, label, val] of metaRows) {
+      tsWs.getRow(rNum).height = 20;
+      tsWs.getCell(`A${rNum}`).value = label;
+      tsWs.getCell(`B${rNum}`).value = val;
+      tsWs.mergeCells(`B${rNum}:D${rNum}`);
+      tsWs.getCell(`A${rNum}`).font = EX_FONT_BOLD;
+      tsWs.getCell(`A${rNum}`).fill = EX_FILL_META;
+      tsWs.getCell(`B${rNum}`).font = EX_FONT_BASE;
+      styleRange(tsWs, rNum, 1, rNum, 4, { border: EX_BORDER_THIN, alignment: { vertical: 'middle' } });
+    }
+
+    const tsHdr = tsWs.getRow(9);
+    tsHdr.height = 24;
+    tsHdr.values = ['Date', 'Day', 'From', 'To', 'Project', 'Activity', 'Hours', 'Remark'];
+    styleRange(tsWs, 9, 1, 9, 8, {
+      font: EX_FONT_HEADER,
+      fill: EX_FILL_NAVY,
+      border: EX_BORDER_THIN,
+      alignment: { horizontal: 'center', vertical: 'middle' },
+    });
+
+    for (let i = 0; i < days.length; i++) {
+      const d = days[i];
+      const rNum = 10 + i;
+      const row = tsWs.getRow(rNum);
+      row.height = 20;
+
+      const dow = DOW_UPPER[getDayOfWeekIndex(d.date)];
+      const weekend = isWeekendDate(d.date);
+      const lt = normalizeLeaveType(d.leaveType);
+      const lh = parseNumber(d.leaveHours);
+      const lTime = cleanStr(d.leaveTime);
+      const project = lt === 'Absence' ? 'Absence' : cleanStr(d.project);
+      const wh = parseNumber(d.hours);
+
+      const remarkParts = [];
+      if (lt) {
+        const hrsVal = lh !== null && lh > 0 ? formatHours(lh) : '8';
+        remarkParts.push(`${lt} (${hrsVal} ชม.)${lTime ? ` ${lTime}` : ''}`);
+      }
+      if (cleanStr(d.remark)) remarkParts.push(cleanStr(d.remark));
+
+      row.getCell(1).value = makeUtcDateObj(d.date) || d.date;
+      row.getCell(2).value = dow;
+      row.getCell(3).value = formatTimeDot(d.from);
+      row.getCell(4).value = formatTimeDot(d.to);
+      row.getCell(5).value = project;
+      row.getCell(6).value = cleanStr(d.activity);
+      row.getCell(7).value = wh !== null && wh > 0 ? round6(wh) : null;
+      row.getCell(8).value = remarkParts.join('\n');
+
+      const fill = lt ? EX_FILL_LEAVE_ROW : (weekend ? EX_FILL_WEEKEND : undefined);
+      styleRange(tsWs, rNum, 1, rNum, 8, {
+        font: EX_FONT_BASE,
+        fill,
+        border: EX_BORDER_THIN,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      });
+      row.getCell(1).numFmt = 'dd/mm/yyyy';
+      row.getCell(5).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+      row.getCell(6).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+      row.getCell(8).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+      if (lt) row.getCell(8).font = EX_FONT_RED;
+    }
+
+    const lastDayRow = 9 + days.length;
+    const totRowNum = lastDayRow + 1;
+    const totRow = tsWs.getRow(totRowNum);
+    totRow.height = 24;
+    totRow.getCell(1).value = 'Total';
+    totRow.getCell(7).value = { formula: `SUM(G10:G${lastDayRow})`, result: metrics.totalWorkHours };
+    styleRange(tsWs, totRowNum, 1, totRowNum, 8, {
+      font: EX_FONT_BOLD,
+      fill: EX_FILL_TOTAL,
+      border: EX_BORDER_TOTAL,
+      alignment: { horizontal: 'center', vertical: 'middle' },
+    });
+    totRow.getCell(7).numFmt = '0.00';
+
+    const summaryLines = [
+      ['Working Days (8h)', metrics.workingDays8h],
+      ['Annual Leave', metrics.annualLeaveDays],
+      ['Sick Leave', metrics.sickDays],
+      ['Absence', metrics.absenceDays],
+    ];
+    summaryLines.forEach(([label, val], idx) => {
+      const rNum = totRowNum + 1 + idx;
+      tsWs.getRow(rNum).height = 20;
+      tsWs.getCell(`C${rNum}`).value = label;
+      tsWs.getCell(`D${rNum}`).value = val;
+      tsWs.getCell(`C${rNum}`).font = EX_FONT_BOLD;
+      tsWs.getCell(`D${rNum}`).font = EX_FONT_BASE;
+      tsWs.getCell(`D${rNum}`).alignment = { horizontal: 'center', vertical: 'middle' };
+    });
+
+    const sigRow = totRowNum + 9;
+    tsWs.getCell(`A${sigRow}`).value = `_______${fullName}_________________`;
+    tsWs.getCell(`A${sigRow}`).font = EX_FONT_BASE;
+
+    // 2. Est.OT Sheet
+    const otWs = wb.addWorksheet(sanitizeSheetName(`Est.OT ${shortMon}`, usedNames), {
+      views: [{ state: 'frozen', ySplit: 9 }],
+    });
+    otWs.columns = [
+      { width: 13 }, { width: 7 }, { width: 10 }, { width: 10 }, { width: 14 }, { width: 13 },
+      { width: 11 }, { width: 11 }, { width: 14 }, { width: 13 },
+      { width: 20 }, { width: 28 }, { width: 10 },
+    ];
+
+    otWs.mergeCells('A1:M1');
+    otWs.getCell('A1').value = 'ESTIMATE & ACTUAL OT';
+    otWs.getRow(1).height = 28;
+    otWs.getCell('A1').font = { name: 'Tahoma', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
+    otWs.getCell('A1').fill = EX_FILL_NAVY;
+    otWs.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+
+    for (const [rNum, label, val] of metaRows) {
+      otWs.getRow(rNum).height = 20;
+      otWs.getCell(`A${rNum}`).value = label;
+      otWs.getCell(`B${rNum}`).value = val;
+      otWs.mergeCells(`B${rNum}:D${rNum}`);
+      otWs.getCell(`A${rNum}`).font = EX_FONT_BOLD;
+      otWs.getCell(`A${rNum}`).fill = EX_FILL_META;
+      otWs.getCell(`B${rNum}`).font = EX_FONT_BASE;
+      styleRange(otWs, rNum, 1, rNum, 4, { border: EX_BORDER_THIN, alignment: { vertical: 'middle' } });
+    }
+
+    const otHdr = otWs.getRow(9);
+    otHdr.height = 24;
+    otHdr.values = [
+      'Date', 'Day', 'Est. From', 'Est. To', 'Verify by', 'Verify Date',
+      'Actual From', 'Actual To', 'Approve by', 'Approve Date',
+      'Project', 'Activity', 'OT Hours',
+    ];
+    styleRange(otWs, 9, 1, 9, 13, {
+      font: EX_FONT_HEADER,
+      fill: EX_FILL_NAVY,
+      border: EX_BORDER_THIN,
+      alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+    });
+
+    for (let i = 0; i < days.length; i++) {
+      const d = days[i];
+      const rNum = 10 + i;
+      const row = otWs.getRow(rNum);
+      row.height = 20;
+
+      const dow = DOW_UPPER[getDayOfWeekIndex(d.date)];
+      const weekend = isWeekendDate(d.date);
+      const ot = d.ot || {};
+      const oh = parseNumber(ot.hours);
+      let otAct = cleanStr(ot.activity);
+      if (ot.nextDay && !/OT\s*ข้ามวัน/i.test(otAct)) {
+        otAct = otAct ? `${otAct}\nOTข้ามวัน` : 'OTข้ามวัน';
+      }
+
+      row.getCell(1).value = makeUtcDateObj(d.date) || d.date;
+      row.getCell(2).value = dow;
+      row.getCell(3).value = formatTimeDot(ot.estimateFrom);
+      row.getCell(4).value = formatTimeDot(ot.estimateTo);
+      row.getCell(5).value = cleanStr(ot.verifyBy);
+      row.getCell(6).value = formatDateDMY(ot.verifyDate);
+      row.getCell(7).value = formatTimeDot(ot.actualFrom);
+      row.getCell(8).value = formatTimeDot(ot.actualTo);
+      row.getCell(9).value = cleanStr(ot.approveBy);
+      row.getCell(10).value = formatDateDMY(ot.approveDate);
+      row.getCell(11).value = cleanStr(ot.project);
+      row.getCell(12).value = otAct;
+      row.getCell(13).value = oh !== null && oh > 0 ? round6(oh) : null;
+
+      styleRange(otWs, rNum, 1, rNum, 13, {
+        font: EX_FONT_BASE,
+        fill: weekend ? EX_FILL_WEEKEND : undefined,
+        border: EX_BORDER_THIN,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      });
+      row.getCell(1).numFmt = 'dd/mm/yyyy';
+      row.getCell(11).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+      row.getCell(12).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+    }
+
+    const otTotRow = otWs.getRow(totRowNum);
+    otTotRow.height = 24;
+    otTotRow.getCell(1).value = 'Total';
+    otTotRow.getCell(13).value = { formula: `SUM(M10:M${lastDayRow})`, result: metrics.otTotal };
+    styleRange(otWs, totRowNum, 1, totRowNum, 13, {
+      font: EX_FONT_BOLD,
+      fill: EX_FILL_TOTAL,
+      border: EX_BORDER_TOTAL,
+      alignment: { horizontal: 'center', vertical: 'middle' },
+    });
+    otTotRow.getCell(13).numFmt = '0.00';
+
+    // 3. Work Location Sheet (all days)
+    if (options && options.includeWorkLocation !== false) {
+      addExcelJSWorkLocationSheet(wb, [record]);
+    }
+
+    return wb;
+  }
+
   function workbookToBlob(xlsx, wb) {
     const out = xlsx.write(wb, { bookType: 'xlsx', type: 'array' });
     return new Blob([out], {
@@ -1855,34 +2580,52 @@
     });
   }
 
-  async function exportAttendanceRecords({ vendor, month, records, includeWorkLocation }) {
+  async function buildWorkbookArrayBuffer({ vendor, month, records, includeWorkLocation }) {
+    const opts = { includeWorkLocation: includeWorkLocation !== false };
+    const ExcelJSLib = getExcelJS();
+    if (ExcelJSLib) {
+      const wb =
+        vendor === 'cloverpro'
+          ? buildCloverproExcelJSWorkbook(ExcelJSLib, records, month, opts)
+          : buildTechsoftExcelJSWorkbook(ExcelJSLib, records[0], month, opts);
+      return await wb.xlsx.writeBuffer();
+    }
+
     const xlsx = getXLSX();
     if (!xlsx) {
-      throw new Error('ไม่สามารถโหลดไลบรารี SheetJS (XLSX) ได้');
+      throw new Error('ไม่สามารถโหลดไลบรารี ExcelJS / SheetJS ได้');
     }
+    const wb =
+      vendor === 'cloverpro'
+        ? buildCloverproWorkbook(xlsx, records, month, opts)
+        : buildTechsoftWorkbook(xlsx, records[0], month, opts);
+    return xlsx.write(wb, { bookType: 'xlsx', type: 'array' });
+  }
+
+  async function exportAttendanceRecords({ vendor, month, records, includeWorkLocation }) {
     if (!records || !records.length) {
       throw new Error('ไม่มีข้อมูลพนักงานสำหรับ Export');
     }
 
-    const opts = { includeWorkLocation: includeWorkLocation !== false };
     const safeMonth = cleanStr(month) || getActiveMonth();
+    const xlsxMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
     if (vendor === 'cloverpro') {
-      const wb = buildCloverproWorkbook(xlsx, records, safeMonth, opts);
+      const buf = await buildWorkbookArrayBuffer({ vendor, month: safeMonth, records, includeWorkLocation });
       const filename =
         records.length === 1
           ? `Cloverpro_${safeMonth}_${cleanStr(records[0].employeeCode || 'attendance')}.xlsx`
           : `Cloverpro_Attendance_${safeMonth}.xlsx`;
-      downloadBlob(workbookToBlob(xlsx, wb), filename);
+      downloadBlob(new Blob([buf], { type: xlsxMime }), filename);
       return { filename, count: records.length };
     }
 
-    // Techsoft
+    // Techsoft single
     if (records.length === 1) {
       const rec = records[0];
-      const wb = buildTechsoftWorkbook(xlsx, rec, safeMonth, opts);
+      const buf = await buildWorkbookArrayBuffer({ vendor, month: safeMonth, records: [rec], includeWorkLocation });
       const filename = `Techsoft_${safeMonth}_${cleanStr(rec.employeeCode || 'attendance')}.xlsx`;
-      downloadBlob(workbookToBlob(xlsx, wb), filename);
+      downloadBlob(new Blob([buf], { type: xlsxMime }), filename);
       return { filename, count: 1 };
     }
 
@@ -1892,10 +2635,9 @@
       const zip = new JSZipLib();
       const folder = zip.folder('Techsoft');
       for (const rec of records) {
-        const wb = buildTechsoftWorkbook(xlsx, rec, safeMonth, opts);
-        const arr = xlsx.write(wb, { bookType: 'xlsx', type: 'array' });
+        const buf = await buildWorkbookArrayBuffer({ vendor, month: safeMonth, records: [rec], includeWorkLocation });
         const fname = `Techsoft_${safeMonth}_${cleanStr(rec.employeeCode || rec.fullName || 'attendance')}.xlsx`;
-        folder.file(fname, arr);
+        folder.file(fname, buf);
       }
       const zipBlob = await zip.generateAsync({ type: 'blob' });
       const filename = `Techsoft_Attendance_${safeMonth}.zip`;
@@ -1905,9 +2647,9 @@
 
     // Fallback: download individual .xlsx files
     for (const rec of records) {
-      const wb = buildTechsoftWorkbook(xlsx, rec, safeMonth, opts);
+      const buf = await buildWorkbookArrayBuffer({ vendor, month: safeMonth, records: [rec], includeWorkLocation });
       const filename = `Techsoft_${safeMonth}_${cleanStr(rec.employeeCode || 'attendance')}.xlsx`;
-      downloadBlob(workbookToBlob(xlsx, wb), filename);
+      downloadBlob(new Blob([buf], { type: xlsxMime }), filename);
     }
     return { filename: `${records.length} ไฟล์ (.xlsx)`, count: records.length };
   }
@@ -2709,8 +3451,8 @@
         const apiData = await ensureApiMonth(state.targetMonth);
         const members = (apiData.members || []).map((m) => ({
           employeeCode: m.employeeCode || m.code || '',
-          fullName: m.fullName || m.name || '',
-          name: m.name || '',
+          fullName: m.fullName || m.displayName || m.name || '',
+          name: m.name || m.displayName || '',
           swipeCard: m.swipeCard || '',
           vendor: m.vendor || '',
         })).filter((m) => m.employeeCode);
@@ -2907,6 +3649,58 @@
       elProgressText.textContent = text;
     }
 
+    function sleep(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    async function postAttendanceWithRetry({ employeeCode, getBase, setBase, data, savedDate, targetMonth, onRetry }) {
+      const maxAttempts = 5;
+      const retryableStatuses = new Set([429, 500, 502, 503, 504]);
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const resp = await apiPostAttendance({
+            employeeCode,
+            base: getBase(),
+            data,
+            savedDate,
+          });
+          if (resp && resp.record && resp.record.revision) {
+            setBase(resp.record.revision);
+          }
+          return resp;
+        } catch (postErr) {
+          const status = postErr && postErr.status;
+          const isLast = attempt >= maxAttempts;
+
+          if (status === 409 && !isLast) {
+            const retryApi = await apiGetAttendance(targetMonth);
+            const retryRec = findRecordForEmployee(retryApi, employeeCode, targetMonth);
+            if (retryRec && retryRec.revision) setBase(retryRec.revision);
+            await sleep(250);
+            continue;
+          }
+
+          if ((retryableStatuses.has(status) || !status) && !isLast) {
+            const delayMs = Math.min(4000, 600 * Math.pow(2, attempt - 1));
+            if (onRetry) onRetry(attempt, maxAttempts - 1, status || 'Network', delayMs);
+            await sleep(delayMs);
+            // Refresh revision before retry in case previous request actually succeeded before 503
+            try {
+              const checkApi = await apiGetAttendance(targetMonth);
+              const checkRec = findRecordForEmployee(checkApi, employeeCode, targetMonth);
+              if (checkRec && checkRec.revision) setBase(checkRec.revision);
+            } catch (_) {
+              // keep existing base
+            }
+            continue;
+          }
+
+          throw postErr;
+        }
+      }
+    }
+
     elConfirm.addEventListener('click', async () => {
       if (state.busy || !state.lastMerge) return;
       state.busy = true;
@@ -2934,56 +3728,46 @@
 
         let currentBase = freshRecord.revision || 'seed';
         const dataToSave = merged.draft;
+        const getBase = () => currentBase;
+        const setBase = (rev) => { currentBase = rev; };
 
         // Step 1: Full record save (ensures cleared/empty rows + header + summary are all synced)
         setProgress(15, 'กำลังบันทึกข้อมูลทั้งเดือนลงระบบ...');
-        const firstResp = await apiPostAttendance({
+        await postAttendanceWithRetry({
           employeeCode,
-          base: currentBase,
+          getBase,
+          setBase,
           data: dataToSave,
+          targetMonth,
+          onRetry: (attempt, total, code, ms) => {
+            setProgress(15, `เซิร์ฟเวอร์ตอบกลับ HTTP ${code} กำลังลองบันทึกใหม่ (${attempt}/${total}) ใน ${(ms / 1000).toFixed(1)} วิ...`);
+          },
         });
-        currentBase = (firstResp && firstResp.record && firstResp.record.revision) || currentBase;
 
-        // Step 2: Stamp savedDate for each imported day with data so green '✓ บันทึกแล้ว' badge appears
+        // Step 2: Stamp savedDate for each imported day with pacing + auto-retry on 503/429
         const datesToStamp = state.stampSavedDate ? merged.importedDates : [];
         for (let i = 0; i < datesToStamp.length; i++) {
           const dt = datesToStamp[i];
           const pct = 20 + ((i + 1) / datesToStamp.length) * 78;
           setProgress(pct, `กำลังประทับตรา "บันทึกแล้ว" วันที่ ${dt} (${i + 1}/${datesToStamp.length})...`);
 
-          try {
-            const resp = await apiPostAttendance({
-              employeeCode,
-              base: currentBase,
-              data: dataToSave,
-              savedDate: dt,
-            });
-            if (resp && resp.record && resp.record.revision) {
-              currentBase = resp.record.revision;
-            }
-          } catch (postErr) {
-            // Retry once on 409 conflict with fresh revision
-            if (postErr && postErr.status === 409) {
-              const retryApi = await apiGetAttendance(targetMonth);
-              const retryRec = findRecordForEmployee(retryApi, employeeCode, targetMonth);
-              currentBase = retryRec.revision || currentBase;
-              const resp2 = await apiPostAttendance({
-                employeeCode,
-                base: currentBase,
-                data: dataToSave,
-                savedDate: dt,
-              });
-              if (resp2 && resp2.record && resp2.record.revision) {
-                currentBase = resp2.record.revision;
-              }
-            } else {
-              throw postErr;
-            }
-          }
+          if (i > 0) await sleep(250);
+
+          await postAttendanceWithRetry({
+            employeeCode,
+            getBase,
+            setBase,
+            data: dataToSave,
+            savedDate: dt,
+            targetMonth,
+            onRetry: (attempt, total, code, ms) => {
+              setProgress(pct, `HTTP ${code} วันที่ ${dt} — ลองใหม่อัตโนมัติ (${attempt}/${total}) ใน ${(ms / 1000).toFixed(1)} วิ...`);
+            },
+          });
         }
 
         setProgress(100, `✅ Import สำเร็จเรียบร้อย (${merged.importedDates.length} วันที่มีข้อมูล)! กำลังรีเฟรชหน้าเว็บ...`);
-        elAlerts.innerHTML = `<div class="ugu-imp-banner ugu-imp-banner-ok">✅ บันทึกข้อมูลเดือน <b>${escapeHtml(targetMonth)}</b> สำเร็จแล้ว!</div>`;
+        elAlerts.innerHTML = `<div class="ugu-imp-banner ugu-imp-banner-ok"><span>✅ บันทึกข้อมูลเดือน <b>${escapeHtml(targetMonth)}</b> สำเร็จแล้ว!</span></div>`;
 
         setTimeout(() => {
           state.busy = false;
@@ -2995,7 +3779,7 @@
         elConfirm.disabled = false;
         elCancel.disabled = false;
         elClose.disabled = false;
-        elAlerts.innerHTML = `<div class="ugu-imp-banner ugu-imp-banner-err">❌ บันทึกไม่สำเร็จ: ${escapeHtml(err.message || err)}</div>`;
+        elAlerts.innerHTML = `<div class="ugu-imp-banner ugu-imp-banner-err"><span>❌ บันทึกไม่สำเร็จ: ${escapeHtml(err.message || err)}</span></div>`;
       }
     });
 
