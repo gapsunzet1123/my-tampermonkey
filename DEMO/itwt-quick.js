@@ -2,8 +2,8 @@
 // @name         IT Work Time - Quick OT / ลา
 // @namespace    itwt-quick
 // @version      1.0
-// @updateURL    https://raw.githubusercontent.com/gapsunzet1123/my-tampermonkey/refs/heads/main/DEMO/banggundo-pro-suite.js
-// @downloadURL  ‪https://raw.githubusercontent.com/gapsunzet1123/my-tampermonkey/refs/heads/main/DEMO/banggundo-pro-suite.js
+// @updateURL    https://raw.githubusercontent.com/gapsunzet1123/my-tampermonkey/refs/heads/main/DEMO/itwt-quick.js
+// @downloadURL  ‪https://raw.githubusercontent.com/gapsunzet1123/my-tampermonkey/refs/heads/main/DEMO/itwt-quick.js
 // @description  ปุ่มลัดลง OT (หลายวันพร้อมกัน) และลา ในหน้า IT Work Time
 // @match        http://itworktime.dev.com/*
 // @exclude      http://itworktime.dev.com/Auth/*
