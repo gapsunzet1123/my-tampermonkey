@@ -2,8 +2,8 @@
 // @name         Worklist - Faster Remaining & Finish Columns
 // @namespace    itservice-worklist-expectdate
 // @version      8.3
-// @updateURL    ‪Y:\==GAP==\Master\worklist.user.js
-// @downloadURL  ‪Y:\==GAP==\Master\worklist.user.js
+// @updateURL    https://raw.githubusercontent.com/gapsunzet1123/my-tampermonkey/refs/heads/main/DEMO/Worklist.js
+// @downloadURL  ‪https://raw.githubusercontent.com/gapsunzet1123/my-tampermonkey/refs/heads/main/DEMO/Worklist.js
 // @description  Adds Expect Date, Detail Comment, Remaining Days (Business Days), and Shows Reminder Popup (Calendar Days)
 // @match        https://digitalprocess.umayplus.com/Runtime/Runtime/Form/ITService.Home.WorkList/*
 // @match        https://digitalprocess.umayplus.com/Runtime/Runtime/Form/ITRequest.Main.Menu.Form*
