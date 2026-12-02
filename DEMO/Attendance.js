@@ -2,6 +2,8 @@
 // @name         UGU-AT Attendance Excel Importer & Exporter (Cloverpro & Techsoft)
 // @namespace    https://ugu-at-uatesb.pages.dev/
 // @version      1.2.0
+// @updateURL    https://raw.githubusercontent.com/gapsunzet1123/my-tampermonkey/refs/heads/main/DEMO/Attendance.js
+// @downloadURL  ‪https://raw.githubusercontent.com/gapsunzet1123/my-tampermonkey/refs/heads/main/DEMO/Attendance.js
 // @description  Import & Export styled Excel (.xlsx/.xls/.csv) attendance files (Cloverpro & Techsoft) for UGU-AT Attendance — works for all users regardless of native export permission.
 // @author       Antigravity
 // @match        https://ugu-at-uatesb.pages.dev/*
